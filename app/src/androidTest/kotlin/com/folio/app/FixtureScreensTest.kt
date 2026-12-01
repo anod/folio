@@ -36,6 +36,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.folio.app.market.MarketDataProvider
 import com.folio.app.market.MarketException
 import com.folio.app.market.Quote
+import com.folio.app.market.ExtendedSession
+import com.folio.app.market.Fundamentals
+import com.folio.app.market.ReportedFigure
 import com.folio.app.market.ChartRange
 import com.folio.app.market.ChartSeries
 import com.folio.app.market.Store
@@ -75,6 +78,9 @@ class FixtureScreensTest {
     private var historyCalls = 0
     private var historyGate: CompletableDeferred<Unit>? = null
     private val provider = object : MarketDataProvider {
+        override suspend fun fetchFundamentals(symbol: String) = Fundamentals(
+            ReportedFigure(3.62e12, "2024-12-30", "USD"), ReportedFigure(25.44, "2024-12-30", null),
+            ReportedFigure(0.008, "2024-12-30", null), ReportedFigure(0.97, "2024-09-30", null), System.currentTimeMillis())
         override suspend fun fetch(symbol: String): Quote {
             if (failRefresh) throw MarketException("Simulated network outage")
             check(symbol == quote.symbol)
@@ -266,27 +272,48 @@ class FixtureScreensTest {
         runBlocking { store.add(quote) }
         showApp()
         compose.onNodeWithText("FIXT").performClick()
-        compose.onNodeWithText("1W").performClick()
+        compose.onNodeWithText("5D").performClick()
         compose.waitUntil(5_000) { historyCalls == 1 }
-        compose.onNodeWithText("1W").assertIsSelected()
-        compose.onNodeWithText("1W · 5 trading days").assertExists()
+        compose.onNodeWithText("5D").assertIsSelected()
+        compose.onNodeWithText("5D · 5 trading days").assertExists()
         compose.onNodeWithText("Chart time · UTC").assertExists()
         compose.onNodeWithText("1M").performClick()
         compose.waitUntil(5_000) { historyCalls == 2 }
-        compose.onNodeWithText("1W").performClick()
-        compose.onNodeWithText("1W · 5 trading days").assertExists()
+        compose.onNodeWithText("5D").performClick()
+        compose.onNodeWithText("5D · 5 trading days").assertExists()
         check(historyCalls == 2)
         failHistory = true
-        compose.onNodeWithText("3M").performClick()
+        compose.onNodeWithText("3M").performScrollTo().performClick()
         compose.waitUntil(5_000) { historyCalls == 3 }
         compose.onNodeWithText("History unavailable").assertExists()
         failHistory = false
         compose.onNodeWithText("Retry chart").performClick()
         compose.waitUntil(5_000) { historyCalls == 4 }
         compose.onNodeWithText("3M · 3 months").assertExists()
-        compose.onNodeWithText("1D").performClick()
+        compose.onNodeWithText("1D").performScrollTo().performClick()
         compose.onNodeWithText("1D · Intraday").assertExists()
         check(store.entries.value.single().quote == quote)
+    }
+
+    @Test fun detailShowsSessionPricesAndDatedStatisticsAcrossChartRanges() {
+        store.putString("appTheme", "Dark")
+        val q = quote.copy(open = 121.50, dayHigh = 124.00, dayLow = 119.25, yearLow = 95.50, yearHigh = 146.75,
+            extended = ExtendedSession(false, listOf(122.45), listOf(quote.quoteTime!! + 300_000)))
+        runBlocking { store.add(q) }
+        showApp()
+        compose.onNodeWithText("FIXT").performClick()
+        compose.onNodeWithText("After-hours 122.45  −1.00 (−0.81%)").assertExists()
+        screenshot("quote-detail")
+        compose.onNodeWithText("6M").performClick()
+        compose.onNodeWithText("YTD").performScrollTo().performClick()
+        compose.onNodeWithText("YTD · Year to date").assertExists()
+        compose.onNodeWithText("95.50 – 146.75").performScrollTo().assertExists()
+        compose.onNodeWithText("3.62T USD").performScrollTo().assertExists()
+        compose.onNodeWithText("0.80%").assertExists()
+        compose.onNodeWithText("As of 2024-09-30").assertExists()
+        compose.onNodeWithText("As of 2024-09-30").performScrollTo()
+        screenshot("quote-statistics")
+        check(Store(context, provider, preferenceName).entries.value.single().fundamentals != null)
     }
 
     @Test fun historyRateLimitAlsoBlocksQuoteRequestsWithoutChangingSavedData() {
@@ -322,9 +349,9 @@ class FixtureScreensTest {
         val initial = compose.onNodeWithText("Previous close").fetchSemanticsNode().positionInRoot.y
         val gate = CompletableDeferred<Unit>()
         historyGate = gate
-        compose.onNodeWithText("1W").performClick()
+        compose.onNodeWithText("5D").performClick()
         compose.waitUntil(5_000) { historyCalls == 1 }
-        compose.onNodeWithText("Loading 1W chart…").assertExists()
+        compose.onNodeWithText("Loading 5D chart…").assertExists()
         val loading = compose.onNodeWithText("Previous close").fetchSemanticsNode().positionInRoot.y
         gate.complete(Unit)
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Chart time · UTC").fetchSemanticsNodes().isNotEmpty() }

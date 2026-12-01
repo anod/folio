@@ -6,6 +6,25 @@ import java.time.DateTimeException
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+fun Quote.intradaySeries(): ChartSeries {
+    val session = extended ?: return ChartSeries(points, pointTimes, timezone, fetchedAt)
+    val prices = points.toMutableList()
+    val times = pointTimes.toMutableList()
+    val closeTime = quoteTime
+    // Anchor the handoff at the actual regular close, not the last five-minute bar.
+    if (!session.preMarket && closeTime != null && closeTime > (times.lastOrNull() ?: 0L) && closeTime <= session.times.first()) {
+        prices.add(price)
+        times.add(closeTime)
+    }
+    session.times.forEachIndexed { index, time ->
+        if (time > (times.lastOrNull() ?: 0L)) {
+            prices.add(session.points[index])
+            times.add(time)
+        }
+    }
+    return ChartSeries(prices, times, timezone, fetchedAt)
+}
+
 fun chartFractions(points: List<Double>): List<Float> {
     if (points.isEmpty()) return emptyList()
     val min = points.min()

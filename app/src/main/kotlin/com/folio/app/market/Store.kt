@@ -42,31 +42,30 @@ class Store internal constructor(context: Context, private val provider: MarketD
             check(prefs.edit().putLong("provider.retryAfter", until).commit()) { "Could not save provider rate limit" }
         }
     }
-    suspend fun lookup(symbol: String): Quote = mutex.withLock {
+    private suspend fun <T> providerRequest(action: suspend () -> T): T = mutex.withLock {
         val now = System.currentTimeMillis()
         val until = globalRetryAfter()
         if (providerBlockedUntil(until, now) != null) throw MarketException("Provider rate limited; retry after ${dateTime(until)}", true, until, true)
         try {
-            provider.fetch(normalizeSymbol(symbol))
+            action()
         } catch (e: MarketException) {
             rememberRateLimit(e, System.currentTimeMillis())
             throw e
         }
     }
 
+    suspend fun lookup(symbol: String): Quote = providerRequest { provider.fetch(normalizeSymbol(symbol)) }
+
     suspend fun chartHistory(symbol: String, range: ChartRange): ChartSeries = withContext(NonCancellable) {
-        mutex.withLock {
-            val now = System.currentTimeMillis()
-            val until = globalRetryAfter()
-            if (providerBlockedUntil(until, now) != null) {
-                throw MarketException("Provider rate limited; retry after ${dateTime(until)}", true, until, true)
-            }
-            try {
-                provider.fetchHistory(normalizeSymbol(symbol), range)
-            } catch (e: MarketException) {
-                rememberRateLimit(e, System.currentTimeMillis())
-                throw e
-            }
+        providerRequest { provider.fetchHistory(normalizeSymbol(symbol), range) }
+    }
+
+    suspend fun refreshFundamentals(symbol: String) = withContext(NonCancellable) {
+        val saved = entries.value.find { it.symbol == symbol }?.fundamentals
+        if (saved != null && System.currentTimeMillis() - saved.fetchedAt in 0 until 86_400_000L) return@withContext
+        providerRequest {
+            val stats = provider.fetchFundamentals(normalizeSymbol(symbol))
+            save(entries.value.map { if (it.symbol == symbol) it.copy(fundamentals = stats) else it })
         }
     }
 

@@ -1,6 +1,6 @@
 # Folio
 
-Native Android stock watchlist and home-screen widget. Quotes are fetched directly from the unofficial Yahoo chart endpoint; no account or backend is required. The provider receives requested symbols and the device IP address. Data may be delayed or unavailable, and use of the endpoint is subject to the provider's terms.
+Native Android stock watchlist and home-screen widget. Quotes and company statistics are fetched directly from Yahoo Finance's unofficial chart and fundamentals endpoints; no account or backend is required. The provider receives requested symbols and the device IP address. Data may be delayed or unavailable, and use of the endpoints is subject to the provider's terms.
 
 ## Download a PR APK
 
@@ -33,7 +33,9 @@ On Android 12 and newer, the app, launcher icon, and widgets using the **System*
 
 **Stock price time** is the provider's price timestamp. **Last successful refresh** records receipt of a usable response, even if its stock price time is older. **Last refresh attempt** includes failures. Widgets show abbreviated `Quote` and `Fetched` times in the device's time zone; Detail and Data show full dates, time zone and attempt. Failed requests retain the previous snapshot and both successful timestamps. Unknown price timestamps remain unknown; previous-close fallback is explicitly labeled.
 
-Detail charts offer 1D, 1W (five trading days), 1M, 3M and 1Y ranges. The 1D chart uses the saved quote; other ranges load on demand and remain available while the detail screen is open. History requests respect provider rate limits and do not replace saved quotes or widget data. Charts retain provider sample timestamps and use a time-scaled horizontal axis, with time/date marks appropriate to the available span and an explicit exchange time zone. Older cached snapshots without sample timestamps show a notice until refreshed; Folio never invents trading-hour labels. Widget sparklines remain uniformly spaced summaries of available closes.
+Stock detail keeps the regular-session price and daily change separate from any newer pre-market or after-hours price. Extended-hours change is measured from the regular price. The 1D chart marks the previous close with a dashed line and draws extended hours in a muted color. It uses the saved quote; 5D (five trading days), 1M, 6M, YTD, 3M and 1Y charts load on demand. Charts retain provider timestamps and label the exchange time zone. Older cached snapshots without timestamps show a notice until refreshed. History requests never replace the daily quote or widget sparkline.
+
+Below the chart, detail shows the open, day high and low, and 52-week range. Market cap, trailing P/E, trailing dividend yield and quarterly dividend per share show their individual reporting dates. Opening detail fetches these statistics when missing or more than a day old; widgets do not request them. Missing figures show a dash, and a failed fetch keeps saved figures and offers a retry. All requests share the provider rate limit.
 
 A dot before each ticker shows trading status in the widget, preview, watchlist, detail, Data and Add screens. **Green** means the saved quote has a live (not previous-close) price inside the provider-reported regular session that contains the current time. **Gray** means anything else: closed, holiday, not yet refreshed today, missing or implausible session data, or a fetch too old to judge. Accessibility labels separate "Not trading now" (a recent fetch outside the reported session) from "Trading status unknown". The dot uses only provider session metadata, not an exchange calendar, so it is not a guarantee. Widgets turn gray at the reported session end without a network request; turning green always needs a new fetch.
 
