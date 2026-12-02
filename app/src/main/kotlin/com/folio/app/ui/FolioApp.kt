@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.folio.app.BuildConfig
 import com.folio.app.market.*
 import com.folio.app.ui.theme.FolioTheme
 import com.folio.app.widget.FolioWidgetReceiver
@@ -65,6 +68,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val graphite = Color(0xff1b2923)
+private const val LATEST_RELEASE_URL = "https://github.com/anod/folio/releases/latest"
 
 @Composable
 fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? = null) {
@@ -298,6 +302,26 @@ fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? 
                         }
                         Text("The provider receives your IP and requested symbols. Prices may be delayed or unavailable.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SettingsHeading("App updates")
+                        SettingsGroup {
+                            val uriHandler = LocalUriHandler.current
+                            var linkFailed by remember { mutableStateOf(false) }
+                            Text("Installed version: ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Medium)
+                            Text("If a newer version is available, download its APK from GitHub Releases.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(onClick = {
+                                try {
+                                    uriHandler.openUri(LATEST_RELEASE_URL)
+                                    linkFailed = false
+                                } catch (_: IllegalArgumentException) {
+                                    linkFailed = true
+                                }
+                            }) { Text("View latest release on GitHub") }
+                            if (linkFailed) SelectionContainer {
+                                Text("Couldn't open GitHub. Copy this link into a browser:\n$LATEST_RELEASE_URL",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }

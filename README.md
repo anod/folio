@@ -2,6 +2,8 @@
 
 Native Android stock watchlist and home-screen widget. Quotes and company statistics are fetched directly from Yahoo Finance's unofficial chart and fundamentals endpoints; no account or backend is required. The provider receives requested symbols and the device IP address. Data may be delayed or unavailable, and use of the endpoints is subject to the provider's terms.
 
+To update a GitHub release install, open **Settings → App updates → View latest release on GitHub**. Compare the release with the installed version shown in Settings. If it is newer, download and open the signed APK from the release assets to update in place. Folio does not check for updates in the background or install them automatically.
+
 ## Download a PR APK
 
 Every pull request runs the **Android APK** workflow: it builds a debug APK, runs unit tests and lint, and uploads `folio-debug-<PR number>`. Open the PR's **Checks**, select **Build debug APK and check**, then follow **Download APK artifact** in the run summary (or select the artifact under **Artifacts**). Sign in to GitHub to download the ZIP, extract `app-debug.apk`, and install it on Android 8.0 or newer. Artifacts expire after 30 days; a rerun creates a new download.

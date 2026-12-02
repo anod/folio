@@ -13,6 +13,8 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -266,6 +268,32 @@ class FixtureScreensTest {
         compose.onNodeWithText("Light").assertIsSelected()
         compose.onNodeWithText("Dark").assertIsNotSelected()
         check(store.getString("appTheme", "System") == "Light")
+    }
+
+    @Test fun settingsOpensLatestReleaseOnlyOnTapAndRecoversIfNoBrowserIsAvailable() {
+        runBlocking { store.add(quote) }
+        val opened = mutableListOf<String>()
+        var browserAvailable = false
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) {
+                if (!browserAvailable) throw IllegalArgumentException("No browser")
+                opened.add(uri)
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) { FolioApp(providedStore = store) }
+        }
+        compose.onNode(hasText("Settings") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
+        compose.onNodeWithText("Installed version: ${BuildConfig.VERSION_NAME}").performScrollTo().assertExists()
+        val link = compose.onNodeWithText("View latest release on GitHub")
+        val fallback = compose.onNodeWithText("Copy this link into a browser:", substring = true)
+        fallback.assertDoesNotExist()
+        link.performScrollTo().performClick()
+        fallback.assertExists()
+        compose.runOnIdle { check(opened.isEmpty()); browserAvailable = true }
+        link.performScrollTo().performClick()
+        fallback.assertDoesNotExist()
+        compose.runOnIdle { check(opened == listOf("https://github.com/anod/folio/releases/latest")) }
     }
 
     @Test fun chartRangesKeepTheDailyQuoteAndRecoverFromHistoryFailure() {
