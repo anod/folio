@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val graphite = Color(0xff1b2923)
+private val detailSidePadding = 16.dp
 private const val LATEST_RELEASE_URL = "https://github.com/anod/folio/releases/latest"
 
 @Composable
@@ -115,7 +116,9 @@ fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? 
                 }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(20.dp),
+            val isDetail = screen == "Detail"
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll)
+                .padding(horizontal = if (isDetail) detailSidePadding else 20.dp, vertical = if (isDetail) 8.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (screen) {
                     "Welcome" -> {
@@ -219,7 +222,12 @@ fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? 
                     }
                     "Detail" -> {
                         val e = entries.find { it.symbol == detail }
-                        StockDetail(detail, e, store, onBack = { screen = "Watchlist" })
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val wide = maxWidth >= 560.dp * LocalDensity.current.fontScale
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StockDetail(detail, e, store, wide, onBack = { screen = "Watchlist" })
+                            }
+                        }
                     }
                     "Add" -> AddScreen(store, onBack = { screen = "Watchlist" }, onSave = { quote ->
                         scope.launch { store.add(quote); updateWidgets(context); screen = "Watchlist" }
@@ -421,7 +429,7 @@ private fun BackControl(onClick: () -> Unit) {
 }
 
 @Composable
-private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () -> Unit) {
+private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boolean, onBack: () -> Unit) {
     val quote = entry?.quote
     var range by remember(symbol) { mutableStateOf(ChartRange.DAY) }
     val history = remember(symbol) { mutableStateMapOf<ChartRange, ChartSeries>() }
@@ -442,40 +450,32 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () 
             }
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        BackControl(onBack)
-        val badge = listOfNotNull(quote?.exchange, quote?.currency).joinToString(" · ")
-        if (badge.isNotEmpty()) {
-            Text(badge,
-                Modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Title(quote?.name ?: symbol)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                QuoteTradingDot(quote)
-                Text(symbol, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wide) 2 else 1,
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BackControl(onBack)
+            Column(Modifier.weight(1f)) {
+                quote?.name?.takeUnless { it.equals(symbol, ignoreCase = true) }?.let {
+                    Text(it, style = MaterialTheme.typography.titleLarge)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QuoteTradingDot(quote)
+                    Text(listOfNotNull(symbol, quote?.exchange).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center) {
-            Text(symbol.take(1), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-    when {
-        entry == null -> Text("This stock is no longer in your watchlist.")
-        quote == null -> Text("No saved quote is available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else -> {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(number(quote.price), style = MaterialTheme.typography.displaySmall)
-                    quote.currency?.let { Text(it, Modifier.padding(bottom = 5.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (quote != null) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                        Text(number(quote.price), style = MaterialTheme.typography.displaySmall)
+                        quote.currency?.let { Text(it, Modifier.padding(bottom = 5.dp), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    if (quote.previousCloseFallback) Text("Previous close, not a current trade", style = MaterialTheme.typography.bodySmall)
+                    else if (quote.percent != null) Text("${changeText(quote)} · daily", style = MaterialTheme.typography.bodyMedium, color = changeColor(quote))
                 }
-                if (quote.previousCloseFallback) Text("Price is previous close, not a current trade.")
-                else if (quote.percent != null) Text("${changeText(quote)} · Daily change", color = changeColor(quote))
                 val status = when (tradingStatus(quote, rememberNow())) {
                     TradingStatus.ACTIVE -> "Market open"
                     TradingStatus.CLOSED -> "Market closed"
@@ -487,15 +487,23 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () 
                 quote.extended?.let { session ->
                     val price = session.points.last()
                     val delta = price - quote.price
-                    Text("${session.label} ${number(price)}  ${signed(delta)} (${signed(delta / quote.price * 100)}%)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                    Text(exchangeDateTime(session.times.last(), quote.timezone), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text("${session.label} ${number(price)}  ${signed(delta)} (${signed(delta / quote.price * 100)}%)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        Text(exchangeDateTime(session.times.last(), quote.timezone), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
+        }
+    }
+    when {
+        entry == null -> Text("This stock is no longer in your watchlist.")
+        quote == null -> Text("No saved quote is available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> {
             ChoicePills(ChartRange.entries.map { it.name }, range.name, label = { ChartRange.valueOf(it).label },
-                onSelect = { range = ChartRange.valueOf(it) }, scrollable = true)
+                onSelect = { range = ChartRange.valueOf(it) }, scrollable = true, description = { ChartRange.valueOf(it).description })
             val series = if (range == ChartRange.DAY) {
                 remember(quote) { quote.intradaySeries() }
             } else history[range]
@@ -509,7 +517,7 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () 
                             else if (series.points.last() < series.points.first()) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.primary
                         key(symbol, range, series) {
-                            DetailChart(series, axis, chartColor, Modifier.requiredWidth(maxWidth + 40.dp).fillMaxHeight(),
+                            DetailChart(series, axis, chartColor, Modifier.requiredWidth(maxWidth + detailSidePadding * 2).fillMaxHeight(),
                                 currency = quote.currency, previousClose = quote.previousClose.takeIf { range == ChartRange.DAY },
                                 regularCount = if (range == ChartRange.DAY && quote.extended != null)
                                     series.pointTimes.count { it <= (quote.quoteTime ?: 0L) } else series.points.size)
@@ -527,37 +535,27 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () 
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            val fontScale = LocalDensity.current.fontScale
-            Column(Modifier.fillMaxWidth().height(maxOf(48f, 38f * fontScale).dp)) {
+            val captionHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() * 2 + 2.dp }
+            Column(Modifier.fillMaxWidth().heightIn(min = captionHeight)) {
                 if (axis != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        axis.labels.forEach { label ->
+                        val labels = if (LocalDensity.current.fontScale > 1.3f) listOf(axis.labels.first(), axis.labels.last()) else axis.labels
+                        labels.forEach { label ->
                             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Chart time · ${axis.timezone}", style = MaterialTheme.typography.labelSmall,
+                        Text(axis.timezone, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Slide to inspect", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 } else if (series != null && series.points.size > 1) {
-                    Text("Chart times unavailable in this saved snapshot. Refresh in Data to load time marks.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("No chart times · Refresh in Data", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Column(Modifier.fillMaxWidth().height(maxOf(48f, 38f * fontScale).dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${range.label} · ${range.description}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    if (series != null) Text(if (range == ChartRange.DAY && quote.previousClose != null)
-                        "┄ Prev close ${number(quote.previousClose)}" else "Provider samples",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (range != ChartRange.DAY && series != null) Text("Chart fetched: ${dateTime(series.fetchedAt)}",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             val metrics = listOfNotNull(
-                quote.previousClose?.let { Metric("Previous close", number(it)) },
+                quote.previousClose?.let { Metric("Previous close", number(it), referenceLine = range == ChartRange.DAY && series != null && series.points.size > 1) },
                 quote.open?.let { Metric("Open", number(it)) },
                 quote.dayHigh?.let { Metric("Day high", number(it)) },
                 quote.dayLow?.let { Metric("Day low", number(it)) },
@@ -567,45 +565,56 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, onBack: () 
                     quote.yearHigh != null -> Metric("52-week high", number(quote.yearHigh))
                     else -> null
                 },
-                quote.exchange?.let { Metric("Exchange", it) }, quote.timezone?.let { Metric("Exchange timezone", it) },
             )
-            if (metrics.isNotEmpty()) MetricPanel("REGULAR SESSION", metrics)
-            FundamentalsPanel(symbol, entry.fundamentals, store)
-            QuoteTimes(quote, showUnknown = false)
-            Text("Source: Yahoo Finance · Prices may be delayed.", style = MaterialTheme.typography.bodySmall,
+            FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wide) 2 else 1,
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (metrics.isNotEmpty()) MetricPanel("REGULAR SESSION", metrics, Modifier.weight(1f))
+                FundamentalsPanel(symbol, entry.fundamentals, store, Modifier.weight(1f))
+            }
+            Text("Yahoo Finance · May be delayed", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    entry?.attemptedAt?.let {
-        Text(listOfNotNull("Last refresh attempt: ${dateTime(it)}", entry.outcome).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    entry?.outcome?.takeUnless { it == "Success" }?.let {
+        Text("Refresh failed: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
 }
 
-private data class Metric(val label: String, val value: String, val asOf: String? = null)
+private data class Metric(val label: String, val value: String, val asOf: String? = null, val referenceLine: Boolean = false)
 
 @Composable
-private fun MetricPanel(title: String, metrics: List<Metric>, footer: @Composable () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun MetricPanel(title: String, metrics: List<Metric>, modifier: Modifier, footer: @Composable () -> Unit = {}) {
+    val commonDate = metrics.map { it.asOf }.distinct().singleOrNull()
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
+        .padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Eyebrow(title)
         metrics.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { metric ->
                     Column(Modifier.weight(1f)) {
-                        Text(metric.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (metric.referenceLine) {
+                                val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Canvas(Modifier.padding(end = 4.dp).size(12.dp, 2.dp)) {
+                                    for (i in 0..2) drawLine(tint, Offset(i * size.width / 3, center.y),
+                                        Offset((i + .6f) * size.width / 3, center.y), 1.dp.toPx())
+                                }
+                            }
+                            Text(metric.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(metric.value, style = MaterialTheme.typography.bodyMedium)
-                        metric.asOf?.let { Text("As of $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (commonDate == null) metric.asOf?.let { Text("As of $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
         }
+        commonDate?.let { Text("As of $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         footer()
     }
 }
 
 @Composable
-private fun FundamentalsPanel(symbol: String, stats: Fundamentals?, store: Store) {
+private fun FundamentalsPanel(symbol: String, stats: Fundamentals?, store: Store, modifier: Modifier) {
     var error by remember(symbol) { mutableStateOf<String?>(null) }
     var retry by remember(symbol) { mutableIntStateOf(0) }
     LaunchedEffect(symbol, retry) {
@@ -620,7 +629,7 @@ private fun FundamentalsPanel(symbol: String, stats: Fundamentals?, store: Store
         stats?.quarterlyDividend?.let { Metric("Quarterly dividend / share", listOfNotNull(number(it.value), it.currency).joinToString(" "), it.asOf) },
     )
     if (metrics.isEmpty() && stats != null && error == null) return
-    MetricPanel("VALUATION & DIVIDENDS", metrics) {
+    MetricPanel("VALUATION & DIVIDENDS", metrics, modifier) {
         if (error != null) {
             Text(listOfNotNull(if (metrics.isNotEmpty()) "Showing saved statistics." else null, error).joinToString(" "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -631,7 +640,7 @@ private fun FundamentalsPanel(symbol: String, stats: Fundamentals?, store: Store
 
 @Composable
 private fun ChoicePills(options: List<String>, selected: String, label: (String) -> String, scrollable: Boolean = false,
-                        onSelect: (String) -> Unit) {
+                        description: ((String) -> String)? = null, onSelect: (String) -> Unit) {
     val scrolling = if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier
     Row(Modifier.fillMaxWidth().then(scrolling).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { option ->
@@ -640,7 +649,8 @@ private fun ChoicePills(options: List<String>, selected: String, label: (String)
                 .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(12.dp))
                 .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(option) }),
                 contentAlignment = Alignment.Center) {
-                Text(label(option), style = MaterialTheme.typography.labelMedium,
+                Text(label(option), modifier = if (description == null) Modifier else Modifier.semantics { contentDescription = description(option) },
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
             }
@@ -789,8 +799,8 @@ private fun ReviewCard(e: Entry) {
     }
 }
 
-@Composable private fun QuoteTimes(quote: Quote, showUnknown: Boolean = true) {
-    if (showUnknown || quote.quoteTime != null) Text("Stock price time: ${dateTime(quote.quoteTime)}", style = MaterialTheme.typography.bodySmall)
+@Composable private fun QuoteTimes(quote: Quote) {
+    Text("Stock price time: ${dateTime(quote.quoteTime)}", style = MaterialTheme.typography.bodySmall)
     Text("Last successful refresh: ${dateTime(quote.fetchedAt)}", style = MaterialTheme.typography.bodySmall)
 }
 

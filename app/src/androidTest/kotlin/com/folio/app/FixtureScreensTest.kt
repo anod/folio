@@ -29,9 +29,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.unit.dp
@@ -47,6 +56,7 @@ import com.folio.app.market.ChartRange
 import com.folio.app.market.ChartSeries
 import com.folio.app.market.Store
 import com.folio.app.market.dateTime
+import com.folio.app.market.exchangeDateTime
 import com.folio.app.market.Refresh
 import androidx.work.WorkManager
 import androidx.core.view.WindowCompat
@@ -130,9 +140,9 @@ class FixtureScreensTest {
         }
     }
 
-    private fun screenshot(name: String) {
+    private fun screenshot(name: String, viewport: SemanticsNodeInteraction? = null) {
         compose.waitForIdle()
-        val bitmap = automation.takeScreenshot()
+        val bitmap = viewport?.captureToImage()?.asAndroidBitmap() ?: automation.takeScreenshot()
         try {
             File(context.cacheDir, "fixture-$name.png").outputStream().use {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
@@ -140,6 +150,40 @@ class FixtureScreensTest {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    @Test fun detailAdaptsToNarrowAndWideWindows() {
+        store.putString("appTheme", "Dark")
+        val prices = listOf(120.0, 121.5, 120.8, 122.2, 121.7, 124.3, 125.1, 123.7, 124.2, 122.8,
+            123.5, 121.4, 122.0, 120.2, 119.5, 121.8, 121.1, 122.7, 122.2, 123.45)
+        val times = prices.indices.map { 1735655400000L + it * 300_000L }
+        runBlocking {
+            store.add(quote.copy(open = 120.25, dayLow = 119.25, dayHigh = 125.50, yearLow = 95.50, yearHigh = 146.75,
+                timezone = "America/New_York", points = prices, pointTimes = times, quoteTime = times.last(),
+                extended = ExtendedSession(false, listOf(123.10, 123.25), listOf(times.last() + 300_000, times.last() + 600_000))))
+        }
+        val size = androidx.compose.runtime.mutableStateOf(DpSize(360.dp, 800.dp))
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size.value)) {
+                Box(Modifier.fillMaxSize().testTag("detail-viewport")) {
+                    FolioApp(requestedSymbol = "FIXT" to 1L, providedStore = store)
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("detail-viewport")
+        val session = compose.onNodeWithText("REGULAR SESSION")
+        val fundamentals = compose.onNodeWithText("VALUATION & DIVIDENDS")
+        compose.onNodeWithText("3.62T USD").assertIsDisplayed()
+        check(fundamentals.fetchSemanticsNode().positionInRoot.y > session.fetchSemanticsNode().positionInRoot.y)
+        screenshot("detail-narrow", viewport)
+        compose.runOnIdle { size.value = DpSize(760.dp, 720.dp) }
+        compose.onNodeWithText("Fixture Company").assertExists()
+        val left = session.fetchSemanticsNode().positionInRoot
+        val right = fundamentals.fetchSemanticsNode().positionInRoot
+        check(left.y == right.y && left.x < right.x) { "Expected side by side: $left, $right" }
+        compose.onNodeWithText("95.50 – 146.75").assertIsDisplayed()
+        compose.onNodeWithText("As of 2024-09-30").assertIsDisplayed()
+        screenshot("detail-wide", viewport)
     }
 
     @Test fun populatedScreensPreserveQuoteAndShowFailedRefresh() {
@@ -152,7 +196,7 @@ class FixtureScreensTest {
         compose.onNodeWithText("FIXT").performClick()
         compose.onNodeWithText("Fixture Company").assertExists()
         screenshot("dark-detail")
-        compose.onNodeWithText("Stock price time: ${dateTime(quote.quoteTime)}").assertExists()
+        compose.onNodeWithText("Quote: ${exchangeDateTime(quote.quoteTime, quote.timezone)}").assertExists()
         screenshot("detail")
 
         compose.onNodeWithText("Widgets").performClick()
@@ -261,7 +305,7 @@ class FixtureScreensTest {
         compose.onNodeWithContentDescription("Price chart").assertExists()
         compose.onNodeWithText("14:30").assertExists()
         compose.onNodeWithText("21:00").assertExists()
-        compose.onNodeWithText("Chart time · UTC").assertExists()
+        compose.onNodeWithText("UTC").assertExists()
         compose.onNode(hasText("Watchlist") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertIsSelected()
         compose.onNodeWithContentDescription("Back to watchlist").performClick()
         compose.onNodeWithText("A little clarity.").assertExists()
@@ -310,12 +354,12 @@ class FixtureScreensTest {
         compose.onNodeWithText("5D").performClick()
         compose.waitUntil(5_000) { historyCalls == 1 }
         compose.onNodeWithText("5D").assertIsSelected()
-        compose.onNodeWithText("5D · 5 trading days").assertExists()
-        compose.onNodeWithText("Chart time · UTC").assertExists()
+        compose.onNodeWithContentDescription("5 trading days").assertExists()
+        compose.onNodeWithText("UTC").assertExists()
         compose.onNodeWithText("1M").performClick()
         compose.waitUntil(5_000) { historyCalls == 2 }
         compose.onNodeWithText("5D").performClick()
-        compose.onNodeWithText("5D · 5 trading days").assertExists()
+        compose.onNodeWithText("5D").assertIsSelected()
         check(historyCalls == 2)
         failHistory = true
         compose.onNodeWithText("3M").performScrollTo().performClick()
@@ -324,9 +368,9 @@ class FixtureScreensTest {
         failHistory = false
         compose.onNodeWithText("Retry chart").performClick()
         compose.waitUntil(5_000) { historyCalls == 4 }
-        compose.onNodeWithText("3M · 3 months").assertExists()
+        compose.onNodeWithText("3M").assertIsSelected()
         compose.onNodeWithText("1D").performScrollTo().performClick()
-        compose.onNodeWithText("1D · Intraday").assertExists()
+        compose.onNodeWithText("1D").assertIsSelected()
         check(store.entries.value.single().quote == quote)
     }
 
@@ -341,7 +385,7 @@ class FixtureScreensTest {
         screenshot("quote-detail")
         compose.onNodeWithText("6M").performClick()
         compose.onNodeWithText("YTD").performScrollTo().performClick()
-        compose.onNodeWithText("YTD · Year to date").assertExists()
+        compose.onNodeWithText("YTD").assertIsSelected()
         compose.onNodeWithText("95.50 – 146.75").performScrollTo().assertExists()
         compose.onNodeWithText("3.62T USD").performScrollTo().assertExists()
         compose.onNodeWithText("0.80%").assertExists()
@@ -400,7 +444,7 @@ class FixtureScreensTest {
         listOf("REGULAR SESSION", "VALUATION & DIVIDENDS", "Stock price time: Unknown").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
         }
-        compose.onNodeWithText("Source: Yahoo Finance", substring = true).performScrollTo()
+        compose.onNodeWithText("Yahoo Finance · May be delayed").performScrollTo()
         screenshot("detail-price-only")
     }
 
@@ -442,7 +486,7 @@ class FixtureScreensTest {
         compose.onNodeWithText("Loading 5D chart…").assertExists()
         val loading = compose.onNodeWithText("Previous close").fetchSemanticsNode().positionInRoot.y
         gate.complete(Unit)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Chart time · UTC").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("UTC").fetchSemanticsNodes().isNotEmpty() }
         val loaded = compose.onNodeWithText("Previous close").fetchSemanticsNode().positionInRoot.y
         check(initial == loading && initial == loaded) { "Detail moved: $initial -> $loading -> $loaded" }
     }
@@ -478,9 +522,11 @@ class FixtureScreensTest {
         runBlocking { store.add(quote) }
         showApp(fontScale = 1.5f)
         compose.onNodeWithText("FIXT").performScrollTo().performClick()
+        compose.onNodeWithText("Quote: ${exchangeDateTime(quote.quoteTime, quote.timezone)}").assertExists()
+        screenshot("large-font-detail")
+        compose.onNodeWithText("Data").performClick()
         compose.onNodeWithText("Stock price time: ${dateTime(quote.quoteTime)}").performScrollTo().assertExists()
         compose.onNodeWithText("Last successful refresh: ${dateTime(quote.fetchedAt)}").performScrollTo().assertExists()
-        screenshot("large-font-detail")
     }
 
     @Test fun exactLookupCanBeSavedAndReopenedWithoutTouchingProductionCache() {
