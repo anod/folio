@@ -27,6 +27,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -79,10 +81,11 @@ class FixtureScreensTest {
     private var historyRateLimited = false
     private var historyCalls = 0
     private var historyGate: CompletableDeferred<Unit>? = null
-    private val provider = object : MarketDataProvider {
-        override suspend fun fetchFundamentals(symbol: String) = Fundamentals(
+    private var reportedStats = Fundamentals(
             ReportedFigure(3.62e12, "2024-12-30", "USD"), ReportedFigure(25.44, "2024-12-30", null),
             ReportedFigure(0.008, "2024-12-30", null), ReportedFigure(0.97, "2024-09-30", null), System.currentTimeMillis())
+    private val provider = object : MarketDataProvider {
+        override suspend fun fetchFundamentals(symbol: String) = reportedStats
         override suspend fun fetch(symbol: String): Quote {
             if (failRefresh) throw MarketException("Simulated network outage")
             check(symbol == quote.symbol)
@@ -272,6 +275,7 @@ class FixtureScreensTest {
 
     @Test fun settingsOpensLatestReleaseOnlyOnTapAndRecoversIfNoBrowserIsAvailable() {
         runBlocking { store.add(quote) }
+        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         val opened = mutableListOf<String>()
         var browserAvailable = false
         val handler = object : UriHandler {
@@ -288,8 +292,11 @@ class FixtureScreensTest {
         val link = compose.onNodeWithText("View latest release on GitHub")
         val fallback = compose.onNodeWithText("Copy this link into a browser:", substring = true)
         fallback.assertDoesNotExist()
-        link.performScrollTo().performClick()
-        fallback.assertExists()
+        link.performScrollTo()
+        screenshot("settings-update")
+        link.performClick()
+        fallback.performScrollTo().assertExists()
+        screenshot("settings-update-fallback")
         compose.runOnIdle { check(opened.isEmpty()); browserAvailable = true }
         link.performScrollTo().performClick()
         fallback.assertDoesNotExist()
@@ -342,6 +349,59 @@ class FixtureScreensTest {
         compose.onNodeWithText("As of 2024-09-30").performScrollTo()
         screenshot("quote-statistics")
         check(Store(context, provider, preferenceName).entries.value.single().fundamentals != null)
+    }
+
+    @Test fun chartHighlightsAndFingerTrackActualIrregularSamples() {
+        store.putString("appTheme", "Dark")
+        val prices = listOf(120.5, 121.6, 121.3, 122.8, 122.1, 123.6, 123.3, 124.9, 127.28, 124.6,
+            125.1, 123.2, 122.9, 124.1, 123.8, 122.2, 123.0, 122.7, 121.3, 122.0, 120.8, 120.4,
+            118.23, 120.1, 121.2, 122.5, 122.1, 123.1, 122.9, 123.45)
+        val start = java.time.Instant.parse("2026-12-01T14:30:00Z").toEpochMilli()
+        val times = ((0..120 step 5) + (160..180 step 5)).map { start + it * 60_000L }
+        runBlocking { store.add(quote.copy(points = prices, pointTimes = times, quoteTime = times.last(), timezone = "America/New_York")) }
+        showApp()
+        compose.onNodeWithText("FIXT").performClick()
+        compose.onNodeWithText("High  127.28").assertExists()
+        compose.onNodeWithText("Low  118.23").assertExists()
+        screenshot("chart-highlights")
+        val chart = compose.onNodeWithContentDescription("Price chart")
+        chart.performTouchInput { down(Offset(width * .30f, centerY)) }
+        compose.onNodeWithText("123.20 USD").assertExists()
+        chart.performTouchInput { moveTo(Offset(width * .80f, centerY)) }
+        compose.onNodeWithText("122.50 USD").assertExists()
+        compose.onNodeWithText("Dec 1, 12:10 EST").assertExists()
+        screenshot("chart-inspector")
+        chart.performTouchInput { up() }
+        compose.onNodeWithText("122.50 USD").assertDoesNotExist()
+        compose.onNodeWithText("High  127.28").assertExists()
+    }
+
+    @Test fun detailOmitsMissingMetricsAndEntirelyEmptyGroups() {
+        store.putString("appTheme", "Dark")
+        reportedStats = reportedStats.copy(peRatio = null, quarterlyDividend = null,
+            dividendYield = ReportedFigure(0.0, "2024-12-30", null))
+        val sparse = quote.copy(previousClose = null, yearLow = 95.50, dayHigh = 124.0)
+        runBlocking {
+            store.add(sparse)
+            store.add(sparse.copy(symbol = "BARE", name = "Price only", yearLow = null, dayHigh = null,
+                exchange = null, currency = null, timezone = null, quoteTime = null))
+        }
+        showApp()
+        compose.onNodeWithText("FIXT").performClick()
+        compose.onNodeWithText("0.00%").performScrollTo().assertExists()
+        listOf("Open", "Previous close", "Day low", "52-week range", "Quarterly dividend / share", "P/E ratio", "—")
+            .forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithText("52-week low").assertExists()
+        screenshot("detail-available-metrics")
+        compose.onNodeWithContentDescription("Back to watchlist").performScrollTo().performClick()
+        reportedStats = Fundamentals(null, null, null, null, System.currentTimeMillis())
+        compose.onNodeWithText("BARE").performClick()
+        compose.waitUntil(5_000) { store.entries.value.single { it.symbol == "BARE" }.fundamentals != null }
+        listOf("REGULAR SESSION", "VALUATION & DIVIDENDS", "Stock price time: Unknown").forEach {
+            compose.onNodeWithText(it).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Source: Yahoo Finance", substring = true).performScrollTo()
+        screenshot("detail-price-only")
     }
 
     @Test fun historyRateLimitAlsoBlocksQuoteRequestsWithoutChangingSavedData() {
