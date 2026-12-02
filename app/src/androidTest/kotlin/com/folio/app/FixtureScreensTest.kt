@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -165,7 +168,8 @@ class FixtureScreensTest {
         val size = androidx.compose.runtime.mutableStateOf(DpSize(360.dp, 800.dp))
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size.value)) {
-                Box(Modifier.fillMaxSize().testTag("detail-viewport")) {
+                // These are app viewports; the host phone's cutout isn't part of either simulated display.
+                Box(Modifier.fillMaxSize().testTag("detail-viewport").consumeWindowInsets(WindowInsets.safeDrawing)) {
                     FolioApp(requestedSymbol = "FIXT" to 1L, providedStore = store)
                 }
             }
@@ -173,7 +177,8 @@ class FixtureScreensTest {
         val viewport = compose.onNodeWithTag("detail-viewport")
         val session = compose.onNodeWithText("REGULAR SESSION")
         val fundamentals = compose.onNodeWithText("VALUATION & DIVIDENDS")
-        compose.onNodeWithText("3.62T USD").assertIsDisplayed()
+        val source = compose.onNodeWithText("Yahoo Finance · May be delayed")
+        compose.onNodeWithText("Slide to inspect").assertDoesNotExist()
         check(fundamentals.fetchSemanticsNode().positionInRoot.y > session.fetchSemanticsNode().positionInRoot.y)
         screenshot("detail-narrow", viewport)
         compose.runOnIdle { size.value = DpSize(760.dp, 720.dp) }
@@ -181,9 +186,22 @@ class FixtureScreensTest {
         val left = session.fetchSemanticsNode().positionInRoot
         val right = fundamentals.fetchSemanticsNode().positionInRoot
         check(left.y == right.y && left.x < right.x) { "Expected side by side: $left, $right" }
+        screenshot("detail-wide", viewport)
+        compose.runOnIdle { size.value = DpSize(760.dp, 960.dp) }
+        val chart = compose.onNodeWithContentDescription("Price chart").fetchSemanticsNode()
+        val nav = compose.onNode(hasText("Watchlist") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        val gap = nav.fetchSemanticsNode().boundsInRoot.top - source.fetchSemanticsNode().boundsInRoot.bottom
+        with(chart.layoutInfo.density) {
+            check(chart.size.height.toDp() > 170.dp) { "Chart did not grow in the taller window" }
+            check(gap.toDp() in 0.dp..22.dp) { "Gap above navigation: ${gap.toDp()}" }
+        }
         compose.onNodeWithText("95.50 – 146.75").assertIsDisplayed()
         compose.onNodeWithText("As of 2024-09-30").assertIsDisplayed()
-        screenshot("detail-wide", viewport)
+        screenshot("detail-tall", viewport)
+        compose.runOnIdle { size.value = DpSize(360.dp, 800.dp) }
+        source.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("3.62T USD").assertIsDisplayed()
+        screenshot("detail-narrow-statistics", viewport)
     }
 
     @Test fun populatedScreensPreserveQuoteAndShowFailedRefresh() {

@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -67,6 +69,7 @@ import kotlinx.coroutines.launch
 
 private val graphite = Color(0xff1b2923)
 private val detailSidePadding = 16.dp
+private const val DETAIL_PLOT = "detail-plot"
 private const val LATEST_RELEASE_URL = "https://github.com/anod/folio/releases/latest"
 
 @Composable
@@ -116,9 +119,16 @@ fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? 
                 }
             }
         ) { padding ->
-            val isDetail = screen == "Detail"
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll)
-                .padding(horizontal = if (isDetail) detailSidePadding else 20.dp, vertical = if (isDetail) 8.dp else 20.dp),
+            if (screen == "Detail") {
+                BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                    val wide = maxWidth - detailSidePadding * 2 >= 560.dp * LocalDensity.current.fontScale
+                    DetailLayout(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = detailSidePadding, vertical = 12.dp)) {
+                        StockDetail(detail, entries.find { it.symbol == detail }, store, wide, onBack = { screen = "Watchlist" })
+                    }
+                }
+                return@Scaffold
+            }
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (screen) {
                     "Welcome" -> {
@@ -219,15 +229,6 @@ fun FolioApp(requestedSymbol: Pair<String, Long>? = null, providedStore: Store? 
                             } else pinMessage = "Your launcher does not support pinning here. Add Folio from the home screen widget picker."
                         }) { Text("Add to home screen ↗") }
                         if (pinMessage.isNotEmpty()) Text(pinMessage)
-                    }
-                    "Detail" -> {
-                        val e = entries.find { it.symbol == detail }
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val wide = maxWidth >= 560.dp * LocalDensity.current.fontScale
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StockDetail(detail, e, store, wide, onBack = { screen = "Watchlist" })
-                            }
-                        }
                     }
                     "Add" -> AddScreen(store, onBack = { screen = "Watchlist" }, onSave = { quote ->
                         scope.launch { store.add(quote); updateWidgets(context); screen = "Watchlist" }
@@ -429,6 +430,31 @@ private fun BackControl(onClick: () -> Unit) {
 }
 
 @Composable
+private fun DetailLayout(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { children, constraints ->
+        // The scroll viewport supplies a minimum height but no maximum. Give only its spare room to the plot.
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val chart = children.singleOrNull { it.layoutId == DETAIL_PLOT }
+        val fixed = children.filterNot { it == chart }.associateWith { it.measure(loose) }
+        val gap = 8.dp.roundToPx()
+        val visibleCount = fixed.values.count { it.height > 0 } + if (chart != null) 1 else 0
+        val fixedHeight = fixed.values.sumOf { it.height } + gap * (visibleCount - 1).coerceAtLeast(0)
+        val plot = chart?.let {
+            val height = (constraints.minHeight - fixedHeight).coerceAtLeast(170.dp.roundToPx())
+            it.measure(loose.copy(minHeight = height, maxHeight = height))
+        }
+        layout(constraints.maxWidth, maxOf(constraints.minHeight, fixedHeight + (plot?.height ?: 0))) {
+            var y = 0
+            for (child in children) {
+                val placeable = fixed[child] ?: checkNotNull(plot)
+                placeable.placeRelative(0, y)
+                if (placeable.height > 0) y += placeable.height + gap
+            }
+        }
+    }
+}
+
+@Composable
 private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boolean, onBack: () -> Unit) {
     val quote = entry?.quote
     var range by remember(symbol) { mutableStateOf(ChartRange.DAY) }
@@ -451,7 +477,7 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
         }
     }
     FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wide) 2 else 1,
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BackControl(onBack)
             Column(Modifier.weight(1f)) {
@@ -460,13 +486,13 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     QuoteTradingDot(quote)
-                    Text(listOfNotNull(symbol, quote?.exchange).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                    Text(listOfNotNull(symbol, quote?.exchange).joinToString(" · "), style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         if (quote != null) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                         Text(number(quote.price), style = MaterialTheme.typography.displaySmall)
@@ -483,15 +509,15 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
                 }
                 val context = listOfNotNull(status, quote.quoteTime?.let { "Quote: ${exchangeDateTime(it, quote.timezone)}" })
                 if (context.isNotEmpty()) Text(context.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 quote.extended?.let { session ->
                     val price = session.points.last()
                     val delta = price - quote.price
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         Text("${session.label} ${number(price)}  ${signed(delta)} (${signed(delta / quote.price * 100)}%)",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = if (delta < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                        Text(exchangeDateTime(session.times.last(), quote.timezone), style = MaterialTheme.typography.labelSmall,
+                        Text(exchangeDateTime(session.times.last(), quote.timezone), style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -510,7 +536,7 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
             val axis = remember(series?.pointTimes, series?.points?.size, series?.timezone) {
                 series?.let { chartTimeAxis(it.pointTimes, it.points.size, it.timezone) }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.layoutId(DETAIL_PLOT).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
                     series != null && series.points.size > 1 -> {
                         val chartColor = if (range == ChartRange.DAY) changeColor(quote)
@@ -535,22 +561,19 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            val captionHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() * 2 + 2.dp }
+            val axisStyle = MaterialTheme.typography.labelMedium
+            val captionHeight = with(LocalDensity.current) { axisStyle.lineHeight.toDp() * 2 + 2.dp }
             Column(Modifier.fillMaxWidth().heightIn(min = captionHeight)) {
                 if (axis != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         val labels = if (LocalDensity.current.fontScale > 1.3f) listOf(axis.labels.first(), axis.labels.last()) else axis.labels
                         labels.forEach { label ->
-                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(label, style = axisStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(axis.timezone, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Slide to inspect", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
+                    Text(axis.timezone, style = axisStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else if (series != null && series.points.size > 1) {
-                    Text("No chart times · Refresh in Data", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("No chart times · Refresh in Data", style = axisStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -567,11 +590,11 @@ private fun StockDetail(symbol: String, entry: Entry?, store: Store, wide: Boole
                 },
             )
             FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wide) 2 else 1,
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (metrics.isNotEmpty()) MetricPanel("REGULAR SESSION", metrics, Modifier.weight(1f))
                 FundamentalsPanel(symbol, entry.fundamentals, store, Modifier.weight(1f))
             }
-            Text("Yahoo Finance · May be delayed", style = MaterialTheme.typography.labelSmall,
+            Text("Yahoo Finance · May be delayed", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -586,8 +609,8 @@ private data class Metric(val label: String, val value: String, val asOf: String
 private fun MetricPanel(title: String, metrics: List<Metric>, modifier: Modifier, footer: @Composable () -> Unit = {}) {
     val commonDate = metrics.map { it.asOf }.distinct().singleOrNull()
     Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
-        .padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Eyebrow(title)
+        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
         metrics.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { metric ->
@@ -600,15 +623,15 @@ private fun MetricPanel(title: String, metrics: List<Metric>, modifier: Modifier
                                         Offset((i + .6f) * size.width / 3, center.y), 1.dp.toPx())
                                 }
                             }
-                            Text(metric.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(metric.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(metric.value, style = MaterialTheme.typography.bodyMedium)
-                        if (commonDate == null) metric.asOf?.let { Text("As of $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text(metric.value, style = MaterialTheme.typography.titleMedium)
+                        if (commonDate == null) metric.asOf?.let { Text("As of $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
         }
-        commonDate?.let { Text("As of $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        commonDate?.let { Text("As of $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         footer()
     }
 }

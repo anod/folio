@@ -50,7 +50,7 @@ internal fun DetailChart(series: ChartSeries, axis: ChartTimeAxis?, color: Color
     val index = selected
     val price = index?.let { listOfNotNull(number(points[it]), currency).joinToString(" ") }
     val time = if (index != null && axis != null) exchangeDateTime(series.pointTimes[index], axis.timezone) else null
-    val labelStyle = MaterialTheme.typography.labelSmall
+    val labelStyle = MaterialTheme.typography.labelMedium
     val band = with(LocalDensity.current) { labelStyle.lineHeight.toPx() + 14.dp.toPx() }
     Box(modifier.semantics {
         contentDescription = "Price chart"
@@ -152,7 +152,7 @@ private fun ChartLabel(label: String, detail: String?, tint: Color, modifier: Mo
     val shape = RoundedCornerShape(10.dp)
     Column(modifier.padding(horizontal = 6.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
         .border(1.dp, tint.copy(alpha = .38f), shape).padding(horizontal = 9.dp, vertical = 3.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = tint)
-        if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tint)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
